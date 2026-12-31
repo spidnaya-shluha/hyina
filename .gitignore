@@ -1,0 +1,8 @@
+# сборка (генерируется build.py)
+dist/
+
+# системный мусор
+.DS_Store
+Thumbs.db
+*.log
+__pycache__/
