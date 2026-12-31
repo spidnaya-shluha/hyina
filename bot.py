@@ -102,11 +102,20 @@ def send_greeting(chat_id, message_id=None):
     return call("sendMessage", **kwargs)
 
 
-def send_menu(chat_id):
-    """Сообщение-«меню» с кнопкой «Открыть отсчёт» (для групп и лички)."""
+def send_menu(chat_id, pin=False):
+    """Сообщение-«меню» с кнопкой «Открыть отсчёт» (для групп и лички).
+
+    pin=True — попробовать сразу закрепить сообщение (сработает, если бот
+    админ группы); если закрепить не вышло, бот просто оставляет сообщение.
+    """
     kb = {"inline_keyboard": [[webapp_button("Открыть отсчёт ⌛️")]]}
-    return call("sendMessage", chat_id=chat_id, text=MENU_TEXT,
-                parse_mode="Markdown", reply_markup=json.dumps(kb))
+    res = call("sendMessage", chat_id=chat_id, text=MENU_TEXT,
+               parse_mode="Markdown", reply_markup=json.dumps(kb))
+    if pin and res and res.get("ok"):
+        mid = res["result"]["message_id"]
+        call("pinChatMessage", chat_id=chat_id, message_id=mid,
+             disable_notification=True)
+    return res
 
 
 def handle(update):
@@ -121,7 +130,7 @@ def handle(update):
     # Бота добавили в группу — сразу предлагаем закрепляемое «меню».
     new_members = msg.get("new_chat_members") or []
     if BOT_ID and any(m.get("id") == BOT_ID for m in new_members):
-        send_menu(chat_id)
+        send_menu(chat_id, pin=True)
         return
 
     if text.startswith("/start"):
@@ -135,7 +144,7 @@ def handle(update):
             call("sendMessage", chat_id=chat_id,
                  text="Сначала задайте WEBAPP_URL (https) в переменных окружения.")
             return
-        send_menu(chat_id)
+        send_menu(chat_id, pin=is_group)
     elif text.startswith("/help"):
         call("sendMessage", chat_id=chat_id,
              text="/start — приветствие с кнопкой;\n"
