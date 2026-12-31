@@ -20,10 +20,26 @@ bot.py — Telegram Mini App «До Нового года».
 """
 import json
 import os
+import socket
 import sys
 import time
 import urllib.parse
 import urllib.request
+
+# Часть сетей (например, мобильный интернет) не отдаёт маршруты для IPv6,
+# при этом DNS возвращает IPv6-адрес раньше IPv4. Из-за этого Telegram API
+# становится недостижимым. Пробуем сначала IPv4, иначе — обычный резолв.
+_orig_getaddrinfo = socket.getaddrinfo
+
+
+def _prefer_ipv4(host, port, family=0, type=0, proto=0, flags=0):
+    try:
+        return _orig_getaddrinfo(host, port, socket.AF_INET, type, proto, flags)
+    except OSError:
+        return _orig_getaddrinfo(host, port, family, type, proto, flags)
+
+
+socket.getaddrinfo = _prefer_ipv4
 
 TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 WEBAPP_URL = os.environ.get("WEBAPP_URL", "").strip()
