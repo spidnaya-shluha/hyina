@@ -8,7 +8,10 @@ Cloudflare Pages, любой статичный хостинг). Шрифты, �
 упаковываются в base64/инлайн, поэтому страница работает офлайн и без
 дополнительных запросов.
 
-    python3 build.py            → dist/index.html
+    python3 build.py            → dist/index.html + novy-god.html
+
+Тяжёлые звуки (песня) не инлайнятся: они копируются в dist/assets/audio
+и подключаются ссылкой, иначе один файл распухал бы на мегабайты.
 """
 import base64
 import mimetypes
@@ -18,6 +21,9 @@ import sys
 
 ROOT = pathlib.Path(__file__).parent
 DIST = ROOT / "dist"
+
+# файлы больше этого размера не упаковываем в base64 — копируем рядом
+INLINE_LIMIT = 900_000
 
 MIME = {
     ".webp": "image/webp",
@@ -90,6 +96,7 @@ def build() -> pathlib.Path:
     audio_dir = ROOT / "assets" / "audio"
     man = audio_dir / "manifest.json"
     slots = {}
+    external = []
     if man.exists():
         try:
             import json
@@ -98,16 +105,21 @@ def build() -> pathlib.Path:
                 if not v or k.startswith("_"):
                     continue
                 f = (ROOT / v).resolve()
-                if f.exists():
-                    slots[k] = data_uri(f)
-                    print("  ♪ звук %s → %s" % (k, v))
-                else:
+                if not f.exists():
                     print("  ! нет файла звука:", v)
+                    continue
+                if f.stat().st_size <= INLINE_LIMIT:
+                    slots[k] = data_uri(f)
+                    print("  ♪ звук %s → %s (внутри файла)" % (k, v))
+                else:
+                    slots[k] = v
+                    external.append(v)
+                    print("  ♪ звук %s → %s (рядом, %.1f МБ)" % (k, v, f.stat().st_size / 1048576))
         except Exception as e:
             print("  ! manifest.json:", e)
     if slots:
         import json
-        js = "window.NZ_AUDIO_SLOTS=%s;\n" % json.dumps(slots) + js
+        js = "window.NZ_AUDIO_SLOTS=%s;\nwindow.NZ_AUDIO_LOCKED=true;\n" % json.dumps(slots) + js
 
     # ── сборка ───────────────────────────────────────────────
     html = html.replace('<link rel="stylesheet" href="css/style.css">', "<style>\n%s\n</style>" % css)
@@ -119,6 +131,14 @@ def build() -> pathlib.Path:
     html = html.replace("</body>", "<script>\n%s\n</script>\n</body>" % js)
 
     DIST.mkdir(exist_ok=True)
+
+    # тяжёлые звуки кладём рядом со сборкой
+    for rel in external:
+        src = (ROOT / rel).resolve()
+        dst = (DIST / rel).resolve()
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_bytes(src.read_bytes())
+
     out = DIST / "index.html"
     out.write_text(html, encoding="utf-8")
 
