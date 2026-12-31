@@ -21,11 +21,13 @@ python3 -m http.server 8080
 Собрать один самодостаточный файл для публикации:
 
 ```bash
-python3 build.py        # → dist/index.html и novy-god.html (≈1.8 МБ со звуками)
+python3 build.py
+#   → site/index.html (1.8 МБ) + site/assets/audio/song.mp3 (2.8 МБ, грузится по кнопке)
+#   → novy-god.html (5.5 МБ) — всё в одном файле, включая песню
 ```
 
-`novy-god.html` — тот же файл в корне проекта: его достаточно открыть двойным
-щелчком или приложить одним вложением. Любой из двух можно залить куда угодно (GitHub Pages, Cloudflare Pages, S3,
+`novy-god.html` — та же сцена, но **всё внутри**, включая песню: его достаточно
+открыть двойным щелчком или приложить одним вложением (работает и с `file://`). Любой из двух можно залить куда угодно (GitHub Pages, Cloudflare Pages, S3,
 Netlify — любой статичный хостинг) и указать этот адрес боту.
 
 Скриншоты сцены — в `preview/`: `preview-desktop.png`, `preview-mobile.png`,
@@ -53,9 +55,9 @@ novy-god/
 │   ├── box.webp        шкатулка (с альфой)
 │   ├── fireplace.webp  камин
 │   ├── fonts/          Playfair Display, EB Garamond, Manrope (woff2, кириллица)
-│   └── audio/          tick.mp3, beep.mp3, voice.mp3 + manifest.json
+│   └── audio/          tick.mp3, beep.mp3, voice.mp3, song.mp3 + manifest.json
 ├── bot.py              бот с кнопкой Mini App (только стандартная библиотека)
-├── build.py            сборка dist/index.html в один файл
+├── build.py            сборка site/index.html в один файл
 └── tools/set_music.py  подключить песню (кроссфейд-петля) в одну команду
 ```
 
@@ -219,9 +221,9 @@ python3 tools/set_music.py --off                   # выключить музы
 ```
 
 Файл больше 900 КБ не упаковывается в base64 (иначе страница распухнет):
-`build.py` копирует его в `dist/assets/audio/` и оставляет ссылку. Итог сборки —
-`dist/index.html` (1.77 МБ, тик/писк/речь внутри) **плюс** `dist/assets/audio/song.mp3`
-(2.8 МБ), то есть публикуется папка `dist/`, а не один файл. Корневой
+`build.py` копирует его в `site/assets/audio/` и оставляет ссылку. Итог сборки —
+`site/index.html` (1.77 МБ, тик/писк/речь внутри) **плюс** `site/assets/audio/song.mp3`
+(2.8 МБ), то есть публикуется папка `site/`, а не один файл. Корневой
 `novy-god.html` тоже ссылается на `assets/audio/song.mp3` — он работает, пока
 рядом лежит папка `assets`.
 
@@ -314,4 +316,4 @@ git show HEAD~1 --stat
       5 с кроссфейд, шаг копий 177.7 с, проверено офлайн-рендером
 - [x] Песня не загружается до нажатия кнопки звука (первый экран лёгкий)
 - [x] В консоли нет ошибок, всё в один экран на телефоне
-- [x] Публикационная сборка — один файл `dist/index.html`
+- [x] Публикационная сборка — `site/index.html` + `site/assets/audio/song.mp3`

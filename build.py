@@ -1,26 +1,32 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-build.py — собирает всё приложение в один файл dist/index.html.
+build.py — собирает приложение в статичную папку и в один файл.
 
 Зачем: Telegram Mini App удобно хостить одной страницей (GitHub Pages,
 Cloudflare Pages, любой статичный хостинг). Шрифты, картинки, стили и скрипты
 упаковываются в base64/инлайн, поэтому страница работает офлайн и без
 дополнительных запросов.
 
-    python3 build.py            → dist/index.html + novy-god.html
+    python3 build.py
 
-Тяжёлые звуки (песня) не инлайнятся: они копируются в dist/assets/audio
-и подключаются ссылкой, иначе один файл распухал бы на мегабайты.
+Что получается:
+
+    site/index.html      лёгкая версия для публикации (1.8 МБ, звуки-мелочи внутри)
+    site/assets/audio/   тяжёлая песня рядом — грузится только по кнопке «звук»
+    novy-god.html        всё в одном файле, включая песню (~5.6 МБ) — приложить
+                         одним вложением или открыть двойным щелчком
+
+Порог INLINE_LIMIT решает, что вкладывать в страницу, а что оставить рядом.
 """
 import base64
+import json
 import mimetypes
 import pathlib
 import re
-import sys
 
 ROOT = pathlib.Path(__file__).parent
-DIST = ROOT / "dist"
+SITE = ROOT / "site"
 
 # файлы больше этого размера не упаковываем в base64 — копируем рядом
 INLINE_LIMIT = 900_000
@@ -56,7 +62,8 @@ def inline_fonts(css: str) -> str:
     return re.sub(r"url\('([^']+\.woff2)'\)", rep, css)
 
 
-def build() -> pathlib.Path:
+def render(inline_limit: int, label: str):
+    """Собирает страницу. Возвращает (html, список файлов «рядом»)."""
     html = (ROOT / "index.html").read_text(encoding="utf-8")
 
     # ── CSS ──────────────────────────────────────────────────
@@ -91,15 +98,11 @@ def build() -> pathlib.Path:
     # ── картинки в разметке ──────────────────────────────────
     html = html.replace('src="assets/fireplace.webp"', 'src="%s"' % data_uri(ROOT / "assets" / "fireplace.webp"))
 
-
     # ── звук: файлы из assets/audio/manifest.json ────────────
-    audio_dir = ROOT / "assets" / "audio"
-    man = audio_dir / "manifest.json"
-    slots = {}
-    external = []
+    man = ROOT / "assets" / "audio" / "manifest.json"
+    slots, external = {}, []
     if man.exists():
         try:
-            import json
             data = json.loads(man.read_text(encoding="utf-8"))
             for k, v in data.items():
                 if not v or k.startswith("_"):
@@ -108,46 +111,48 @@ def build() -> pathlib.Path:
                 if not f.exists():
                     print("  ! нет файла звука:", v)
                     continue
-                if f.stat().st_size <= INLINE_LIMIT:
+                mb = f.stat().st_size / 1048576
+                if f.stat().st_size <= inline_limit:
                     slots[k] = data_uri(f)
-                    print("  ♪ звук %s → %s (внутри файла)" % (k, v))
+                    print("  ♪ %s %s → %s (внутри)" % (label, k, v))
                 else:
                     slots[k] = v
                     external.append(v)
-                    print("  ♪ звук %s → %s (рядом, %.1f МБ)" % (k, v, f.stat().st_size / 1048576))
+                    print("  ♪ %s %s → %s (рядом, %.1f МБ)" % (label, k, v, mb))
         except Exception as e:
             print("  ! manifest.json:", e)
     if slots:
-        import json
         js = "window.NZ_AUDIO_SLOTS=%s;\nwindow.NZ_AUDIO_LOCKED=true;\n" % json.dumps(slots) + js
 
     # ── сборка ───────────────────────────────────────────────
     html = html.replace('<link rel="stylesheet" href="css/style.css">', "<style>\n%s\n</style>" % css)
-    html = re.sub(
-        r'<script src="[^"]+" defer></script>\s*',
-        "",
-        html,
-    )
+    html = re.sub(r'<script src="[^"]+" defer></script>\s*', "", html)
     html = html.replace("</body>", "<script>\n%s\n</script>\n</body>" % js)
+    return html, external
 
-    DIST.mkdir(exist_ok=True)
 
-    # тяжёлые звуки кладём рядом со сборкой
+def build():
+    # 1) лёгкая версия для публикации: тяжёлая музыка лежит рядом
+    site_html, external = render(INLINE_LIMIT, "site")
+
+    SITE.mkdir(exist_ok=True)
     for rel in external:
         src = (ROOT / rel).resolve()
-        dst = (DIST / rel).resolve()
+        dst = (SITE / rel).resolve()
         dst.parent.mkdir(parents=True, exist_ok=True)
         dst.write_bytes(src.read_bytes())
 
-    out = DIST / "index.html"
-    out.write_text(html, encoding="utf-8")
+    out = SITE / "index.html"
+    out.write_text(site_html, encoding="utf-8")
+    print("✓ site/index.html — %.0f КБ (рядом: %s)" % (
+        out.stat().st_size / 1024, ", ".join(external) or "ничего"))
 
-    # копия в корне проекта — удобно открыть и приложить одним файлом
+    # 2) один файл целиком — приложить, открыть двойным щелчком
+    solo_html, _ = render(10 ** 9, "solo")
     standalone = ROOT / "novy-god.html"
-    standalone.write_text(html, encoding="utf-8")
-
-    kb = out.stat().st_size / 1024
-    print("✓ dist/index.html и novy-god.html — %.0f КБ" % kb)
+    standalone.write_text(solo_html, encoding="utf-8")
+    print("✓ novy-god.html — %.1f МБ (всё внутри, включая песню)" % (
+        standalone.stat().st_size / 1048576))
     return out
 
 
