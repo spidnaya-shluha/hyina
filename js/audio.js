@@ -9,10 +9,13 @@
 
    SLOTS:
      ambience — зацикленный фон камина (треск, ветер)
-     tick     — тик раз в секунду
+     tick     — тик часов: длинный файл (>2 с) играет петлёй, короткий — раз в секунду
      brush    — шорох снега при сметании
      chime    — колокольчики/фанфары в полночь
      salute   — залп салюта
+     beep     — писк таймера на последних секундах (файл сам ускоряется к нулю)
+     voice    — речь в конце отсчёта, звучит в полночь
+     music    — песня: играет петлёй, стыки склеены кроссфейдом 5 с
    ────────────────────────────────────────────────────────────── */
 (function (global) {
   'use strict';
@@ -24,8 +27,13 @@
     tick: '',
     brush: '',
     chime: '',
-    salute: ''
+    salute: '',
+    beep: '',
+    voice: '',
+    music: ''
   }, global.NZ_AUDIO_SLOTS || {});
+
+  const MUSIC_FADE = 5;          // кроссфейд между повторами песни, секунды
 
   let ac = null, master = null, bus = null;
   let noiseBuf = null;
@@ -34,6 +42,8 @@
   let nodes = [];
   let crackleTimer = null;
   let buffers = {};
+  let tickLoop = null;           // петля тиканья, если положили длинный файл
+  let musicGain = null, musicLoop = null;
 
   const VOL = 0.55;
 
@@ -246,23 +256,130 @@
     o.stop(t + 0.75);
   }
 
+  /* ── музыка: петля без пауз, кроссфейд 5 с ─────────────── */
+  /**
+   * Кладёт буфер в петлю так, чтобы стыка не было слышно: следующая копия
+   * стартует за `fade` секунд до конца предыдущей, вход и выход идут по
+   * equal-power кривым (sin/cos), поэтому суммарная громкость на стыке не
+   * проваливается. Планировщик держит очередь на несколько секунд вперёд,
+   * так что паузы не возникает даже если вкладку подтормозило.
+   */
+  /* equal-power кривые для кроссфейда */
+  function rampCurves(n) {
+    const N = n || 64;
+    const rise = new Float32Array(N), fall = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      const a = (i / (N - 1)) * Math.PI / 2;
+      rise[i] = Math.sin(a);
+      fall[i] = Math.cos(a);
+    }
+    return { rise, fall };
+  }
+
+  /* одна копия трека: вход по rise, уход по fall ровно к началу следующей */
+  function placeCopy(actx, buffer, out, t0, cfg) {
+    const { fade, step, rise, fall, isFirst } = cfg;
+    const src = actx.createBufferSource();
+    src.buffer = buffer;
+    const g = actx.createGain();
+    const inT = isFirst ? Math.min(1.6, fade) : fade;
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.setValueCurveAtTime(rise, t0, inT);
+    g.gain.setValueAtTime(1, t0 + step);
+    g.gain.setValueCurveAtTime(fall, t0 + step, fade);
+    src.connect(g);
+    g.connect(out);
+    src.start(t0);
+    src.stop(t0 + buffer.duration + 0.05);
+    return src;
+  }
+
+  function crossfadeLoop(actx, buffer, out, opts) {
+    const o = opts || {};
+    const dur = buffer.duration;
+    const fade = Math.min(o.fade != null ? o.fade : MUSIC_FADE, Math.max(0.25, dur * 0.4));
+    const step = Math.max(0.5, dur - fade);      // сдвиг между копиями
+    const { rise, fall } = rampCurves(64);
+
+    const nodes = [];
+    const times = [];                            // когда стартует каждая копия
+    let alive = true;
+
+    function place(t0, isFirst) {
+      const src = placeCopy(actx, buffer, out, t0, { fade, step, rise, fall, isFirst });
+      nodes.push(src);
+      times.push(+t0.toFixed(3));
+      if (nodes.length > 8) nodes.shift();
+    }
+
+    let next = actx.currentTime + 0.12;
+    place(next, true);
+    next += step;
+
+    const timer = setInterval(() => {
+      if (!alive) return;
+      const horizon = actx.currentTime + fade + 1.5;
+      while (next < horizon) { place(next, false); next += step; }
+    }, 400);
+
+    return {
+      fade, step, duration: dur, times,
+      get scheduled() { return nodes.length; },
+      stop() {
+        alive = false;
+        clearInterval(timer);
+        const t = actx.currentTime;
+        for (const src of nodes) { try { src.stop(t + 0.08); } catch (e) {} }
+        nodes.length = 0;
+      }
+    };
+  }
+
+  function startMusic() {
+    if (!ac || !buffers.music || musicLoop) return;
+    musicGain = ac.createGain();
+    musicGain.gain.value = 0.38;                 // музыка тише сцены
+    musicGain.connect(bus);
+    musicLoop = crossfadeLoop(ac, buffers.music, musicGain, { fade: MUSIC_FADE });
+  }
+
+  function stopMusic() {
+    if (musicLoop) { musicLoop.stop(); musicLoop = null; }
+    if (musicGain) { try { musicGain.disconnect(); } catch (e) {} musicGain = null; }
+  }
+
+  /* длинный файл тиканья играем петлёй, а не «раз в секунду» */
+  function startTickLoop() {
+    if (!ac || !buffers.tick || tickLoop) return;
+    if (buffers.tick.duration < 2) return;
+    const src = ac.createBufferSource();
+    src.buffer = buffers.tick;
+    src.loop = true;
+    const g = ac.createGain();
+    g.gain.value = 0.5;
+    src.connect(g).connect(bus);
+    src.start();
+    tickLoop = src;
+  }
+
+  function stopTickLoop() {
+    if (!tickLoop) return;
+    try { tickLoop.stop(); } catch (e) {}
+    tickLoop = null;
+  }
+
   /* ── файлы, если заданы ────────────────────────────────── */
   function loadManifest() {
-    let any = false;
-    for (const k in SLOTS) if (SLOTS[k]) any = true;
-    if (any) { loadSlots(); return; }
+    // в однофайловой сборке все слоты уже прописаны — манифест не нужен
+    if (global.NZ_AUDIO_LOCKED) { loadSlots(); return; }
 
+    // слоты, заданные снаружи (window.NZ_AUDIO_SLOTS), главнее манифеста,
+    // но пустые каналы всё равно добираем из manifest.json
     fetch('assets/audio/manifest.json')
       .then(r => r.ok ? r.json() : null)
-      .then(m => {
-        if (!m) return;
-        let found = false;
-        for (const k in SLOTS) {
-          if (!SLOTS[k] && m[k]) { SLOTS[k] = m[k]; found = true; }
-        }
-        if (found) loadSlots();
-      })
-      .catch(() => { /* остаёмся на синтезе */ });
+      .then(m => { if (m) for (const k in SLOTS) { if (!SLOTS[k] && m[k]) SLOTS[k] = m[k]; } })
+      .catch(() => { /* остаёмся на синтезе */ })
+      .then(() => loadSlots());
   }
 
   function loadSlots() {
@@ -272,7 +389,13 @@
       fetch(url)
         .then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
         .then(b => new Promise((res, rej) => ac.decodeAudioData(b, res, rej)))
-        .then(buf => { buffers[k] = buf; ready = true; })
+        .then(buf => {
+          buffers[k] = buf;
+          ready = true;
+          if (!on) return;
+          if (k === 'music') startMusic();
+          if (k === 'tick') startTickLoop();
+        })
         .catch(() => { /* молча остаёмся на синтезе */ });
     });
   }
@@ -311,6 +434,17 @@
 
   const api = {
     SLOTS,
+    crossfadeLoop,
+    utils: { rampCurves, placeCopy },
+    /* состояние звука — для отладки и тестов */
+    get state() {
+      return {
+        on, ready,
+        buffers: Object.keys(buffers),
+        tickLoop: !!tickLoop,
+        music: musicLoop ? { fade: musicLoop.fade, step: musicLoop.step, times: musicLoop.times.slice() } : null
+      };
+    },
 
     async enable() {
       if (!ensureCtx()) return false;
@@ -330,6 +464,8 @@
       } else {
         startAmbience();
       }
+      startTickLoop();
+      startMusic();
       const t = now();
       master.gain.cancelScheduledValues(t);
       master.gain.setValueAtTime(master.gain.value, t);
@@ -346,6 +482,8 @@
       master.gain.linearRampToValueAtTime(0.0001, t + 0.5);
       on = false;
       clearInterval(crackleTimer);
+      stopTickLoop();
+      stopMusic();
       save(false);
     },
 
@@ -359,7 +497,20 @@
 
     tick() {
       if (!on || !ac) return;
+      if (tickLoop) return;                      // тиканье уже идёт петлёй
       if (!playBuffer('tick', { gain: 0.5 })) synthTick();
+    },
+
+    /* последние секунды: файл писка сам ускоряется к нулю */
+    countdown() {
+      if (!on || !ac) return false;
+      return playBuffer('beep', { gain: 0.55 });
+    },
+
+    /* речь в конце отсчёта — в полночь */
+    say() {
+      if (!on || !ac) return false;
+      return playBuffer('voice', { gain: 0.95 });
     },
 
     brush(speed) {

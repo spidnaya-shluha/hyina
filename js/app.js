@@ -192,6 +192,7 @@
   let lastSec = -1;
   let partyStarted = false;
   let lastSalvo = 0;
+  let countdownDone = false;      // писк таймера запускается один раз
 
   function render(s) {
     const key = `${s.days}|${s.hours}|${s.minutes}|${s.seconds}|${s.party}|${s.nowH}:${s.nowM}:${s.nowS}|${s.year}`;
@@ -226,6 +227,15 @@
       NZ.Audio.tick();
     }
 
+    // последние 15 секунд: включаем писк таймера (файл сам ускоряется к нулю)
+    if (!s.party && !countdownDone) {
+      const left = s.days * 86400 + s.hours * 3600 + s.minutes * 60 + s.seconds;
+      if (left <= 15) {
+        countdownDone = true;
+        NZ.Audio.countdown();
+      }
+    }
+
     NZ.Clock.update(s);
 
     if (s.party && !partyStarted) startParty(s.year);
@@ -248,6 +258,7 @@
     el.greet.classList.add('is-on');
     NZ.Salute.start();
     NZ.Audio.chime();
+    NZ.Audio.say();                     // «речь в конце отсчёта»
     // снег осыпается со всех поверхностей
     NZ.Caps.shakeOff(0.9);
     NZ.Snow.gust(220);
