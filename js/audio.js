@@ -34,6 +34,7 @@
   }, global.NZ_AUDIO_SLOTS || {});
 
   const MUSIC_FADE = 5;          // кроссфейд между повторами песни, секунды
+  const MUSIC_GAIN = 0.45;       // музыка тише сцены
 
   let ac = null, master = null, bus = null;
   let noiseBuf = null;
@@ -338,7 +339,7 @@
   function startMusic() {
     if (!ac || !buffers.music || musicLoop) return;
     musicGain = ac.createGain();
-    musicGain.gain.value = 0.38;                 // музыка тише сцены
+    musicGain.gain.value = MUSIC_GAIN;
     musicGain.connect(bus);
     musicLoop = crossfadeLoop(ac, buffers.music, musicGain, { fade: MUSIC_FADE });
   }
@@ -346,6 +347,19 @@
   function stopMusic() {
     if (musicLoop) { musicLoop.stop(); musicLoop = null; }
     if (musicGain) { try { musicGain.disconnect(); } catch (e) {} musicGain = null; }
+  }
+
+  let musicLoading = false;
+  /* песня тяжёлая: качаем и декодируем в момент включения звука */
+  function loadMusic() {
+    if (!ac || musicLoading || buffers.music || !SLOTS.music) return;
+    musicLoading = true;
+    fetch(SLOTS.music)
+      .then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
+      .then(b => new Promise((res, rej) => ac.decodeAudioData(b, res, rej)))
+      .then(buf => { buffers.music = buf; if (on) startMusic(); })
+      .catch(() => { /* нет файла — просто без музыки */ })
+      .then(() => { musicLoading = false; });
   }
 
   /* длинный файл тиканья играем петлёй, а не «раз в секунду» */
@@ -384,6 +398,7 @@
 
   function loadSlots() {
     Object.keys(SLOTS).forEach(k => {
+      if (k === 'music') return;                 // песню тянем только по кнопке «звук»
       const url = SLOTS[k];
       if (!url) return;
       fetch(url)
@@ -442,6 +457,7 @@
         on, ready,
         buffers: Object.keys(buffers),
         tickLoop: !!tickLoop,
+        musicLoading,
         music: musicLoop ? { fade: musicLoop.fade, step: musicLoop.step, times: musicLoop.times.slice() } : null
       };
     },
@@ -466,6 +482,7 @@
       }
       startTickLoop();
       startMusic();
+      loadMusic();
       const t = now();
       master.gain.cancelScheduledValues(t);
       master.gain.setValueAtTime(master.gain.value, t);
@@ -505,6 +522,20 @@
     countdown() {
       if (!on || !ac) return false;
       return playBuffer('beep', { gain: 0.55 });
+    },
+
+    /* приглушить музыку на время речи/салюта */
+    duck(k, sec) {
+      if (!musicGain || !ac) return;
+      const t = now();
+      const lvl = MUSIC_GAIN * (k == null ? 0.28 : k);
+      const dur = sec == null ? 4 : sec;
+      const g = musicGain.gain;
+      g.cancelScheduledValues(t);
+      g.setValueAtTime(g.value, t);
+      g.linearRampToValueAtTime(lvl, t + 0.7);
+      g.setValueAtTime(lvl, t + dur);
+      g.linearRampToValueAtTime(MUSIC_GAIN, t + dur + 1.8);
     },
 
     /* речь в конце отсчёта — в полночь */

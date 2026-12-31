@@ -258,6 +258,7 @@
     el.greet.classList.add('is-on');
     NZ.Salute.start();
     NZ.Audio.chime();
+    NZ.Audio.duck(0.3, 6);              // музыка уходит под речь и салют
     NZ.Audio.say();                     // «речь в конце отсчёта»
     // снег осыпается со всех поверхностей
     NZ.Caps.shakeOff(0.9);
