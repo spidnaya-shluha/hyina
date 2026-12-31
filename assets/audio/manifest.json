@@ -1,6 +1,5 @@
 {
   "_": "Пути к звукам относительно index.html. Пустая строка = канал синтезируется (или молчит).",
-  "_источники": "tick = clock-stopwatch-ticking.mp3, beep = pisk-taimera-vzryvchatki-2.mp3, voice = речь в конце отсчета.mp3 (папка tg app на Google Drive)",
   "tick": "assets/audio/tick.mp3",
   "beep": "assets/audio/beep.mp3",
   "voice": "assets/audio/voice.mp3",

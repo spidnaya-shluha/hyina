@@ -1,0 +1,11 @@
+{
+  "_": "Пути к звукам относительно index.html. Пустая строка = канал синтезируется (или молчит).",
+  "tick": "assets/audio/tick.mp3",
+  "beep": "assets/audio/beep.mp3",
+  "voice": "assets/audio/voice.mp3",
+  "ambience": "",
+  "brush": "",
+  "chime": "",
+  "salute": "",
+  "music": "assets/audio/song.mp3"
+}
