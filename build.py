@@ -12,8 +12,9 @@ Cloudflare Pages, любой статичный хостинг). Шрифты, �
 
 Что получается:
 
-    site/index.html      лёгкая версия для публикации (1.8 МБ, звуки-мелочи внутри)
-    site/assets/audio/   тяжёлая песня рядом — грузится только по кнопке «звук»
+    docs/index.html      лёгкая версия для публикации (1.8 МБ, звуки-мелочи внутри)
+    docs/assets/audio/   тяжёлая песня рядом — грузится только по кнопке «звук»
+                         (эта папка и есть GitHub Pages: Settings → Pages → /docs)
     novy-god.html        всё в одном файле, включая песню (~5.6 МБ) — приложить
                          одним вложением или открыть двойным щелчком
 
@@ -26,7 +27,7 @@ import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).parent
-SITE = ROOT / "site"
+SITE = ROOT / "docs"
 
 # файлы больше этого размера не упаковываем в base64 — копируем рядом
 INLINE_LIMIT = 900_000
@@ -133,7 +134,7 @@ def render(inline_limit: int, label: str):
 
 def build():
     # 1) лёгкая версия для публикации: тяжёлая музыка лежит рядом
-    site_html, external = render(INLINE_LIMIT, "site")
+    site_html, external = render(INLINE_LIMIT, "docs")
 
     SITE.mkdir(exist_ok=True)
     for rel in external:
@@ -144,7 +145,9 @@ def build():
 
     out = SITE / "index.html"
     out.write_text(site_html, encoding="utf-8")
-    print("✓ site/index.html — %.0f КБ (рядом: %s)" % (
+    # страховка от Jekyll на GitHub Pages
+    (SITE / ".nojekyll").write_text("", encoding="utf-8")
+    print("✓ docs/index.html — %.0f КБ (рядом: %s)" % (
         out.stat().st_size / 1024, ", ".join(external) or "ничего"))
 
     # 2) один файл целиком — приложить, открыть двойным щелчком

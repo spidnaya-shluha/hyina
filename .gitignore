@@ -1,6 +1,4 @@
-# сборка (генерируется build.py)
-dist/
-site/
+# сборка генерируется build.py, docs/ коммитим — с него раздаёт GitHub Pages
 
 # системный мусор
 .DS_Store

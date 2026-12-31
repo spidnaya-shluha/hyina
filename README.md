@@ -18,17 +18,34 @@ python3 -m http.server 8080
 # открыть http://localhost:8080
 ```
 
-Собрать один самодостаточный файл для публикации:
+Собрать публикационную версию:
 
 ```bash
 python3 build.py
-#   → site/index.html (1.8 МБ) + site/assets/audio/song.mp3 (2.8 МБ, грузится по кнопке)
+#   → docs/index.html (1.8 МБ) + docs/assets/audio/song.mp3 (2.8 МБ, грузится по кнопке)
 #   → novy-god.html (5.5 МБ) — всё в одном файле, включая песню
 ```
 
 `novy-god.html` — та же сцена, но **всё внутри**, включая песню: его достаточно
-открыть двойным щелчком или приложить одним вложением (работает и с `file://`). Любой из двух можно залить куда угодно (GitHub Pages, Cloudflare Pages, S3,
-Netlify — любой статичный хостинг) и указать этот адрес боту.
+открыть двойным щелчком или приложить одним вложением (работает и с `file://`).
+Папку `docs/` можно залить на любой статичный хостинг (GitHub Pages, Cloudflare
+Pages, S3, Netlify) и указать этот адрес боту.
+
+### Публикация на GitHub Pages
+
+```bash
+git remote add origin https://github.com/<логин>/<репозиторий>.git
+git push -u origin main
+```
+
+В репозитории: **Settings → Pages → Source: Deploy from a branch → Branch: `main`,
+folder: `/docs` → Save**. Через минуту сцена живёт на
+`https://<логин>.github.io/<репозиторий>/` — этот адрес и отдавайте боту
+в `WEBAPP_URL` (Telegram требует https; `github.io` подходит).
+
+В `docs/` уже лежит `.nojekyll`, чтобы GitHub не пытался обрабатывать папку
+через Jekyll. Файл `docs/index.html` и `docs/assets/audio/song.mp3`
+пересобираются командой `python3 build.py` — не правьте их руками.
 
 Скриншоты сцены — в `preview/`: `preview-desktop.png`, `preview-mobile.png`,
 `preview-swept.png` (после того как снег смахнули рукой).
@@ -56,8 +73,13 @@ novy-god/
 │   ├── fireplace.webp  камин
 │   ├── fonts/          Playfair Display, EB Garamond, Manrope (woff2, кириллица)
 │   └── audio/          tick.mp3, beep.mp3, voice.mp3, song.mp3 + manifest.json
+├── docs/               ГОТОВАЯ СБОРКА для GitHub Pages (Settings → Pages → /docs)
+│   ├── index.html      страница целиком в одном файле (1.8 МБ)
+│   ├── assets/audio/   song.mp3 рядом — грузится по кнопке «звук»
+│   └── .nojekyll
+├── novy-god.html       та же сцена одним файлом со песней внутри (5.5 МБ)
 ├── bot.py              бот с кнопкой Mini App (только стандартная библиотека)
-├── build.py            сборка site/index.html в один файл
+├── build.py            сборка docs/index.html и novy-god.html
 └── tools/set_music.py  подключить песню (кроссфейд-петля) в одну команду
 ```
 
@@ -221,9 +243,9 @@ python3 tools/set_music.py --off                   # выключить музы
 ```
 
 Файл больше 900 КБ не упаковывается в base64 (иначе страница распухнет):
-`build.py` копирует его в `site/assets/audio/` и оставляет ссылку. Итог сборки —
-`site/index.html` (1.77 МБ, тик/писк/речь внутри) **плюс** `site/assets/audio/song.mp3`
-(2.8 МБ), то есть публикуется папка `site/`, а не один файл. Корневой
+`build.py` копирует его в `docs/assets/audio/` и оставляет ссылку. Итог сборки —
+`docs/index.html` (1.77 МБ, тик/писк/речь внутри) **плюс** `docs/assets/audio/song.mp3`
+(2.8 МБ), то есть публикуется папка `docs/`, а не один файл. Корневой
 `novy-god.html` тоже ссылается на `assets/audio/song.mp3` — он работает, пока
 рядом лежит папка `assets`.
 
@@ -316,4 +338,4 @@ git show HEAD~1 --stat
       5 с кроссфейд, шаг копий 177.7 с, проверено офлайн-рендером
 - [x] Песня не загружается до нажатия кнопки звука (первый экран лёгкий)
 - [x] В консоли нет ошибок, всё в один экран на телефоне
-- [x] Публикационная сборка — `site/index.html` + `site/assets/audio/song.mp3`
+- [x] Публикационная сборка готова к GitHub Pages: `docs/index.html` + `docs/assets/audio/song.mp3`
