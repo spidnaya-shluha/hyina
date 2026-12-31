@@ -10,10 +10,14 @@ bot.py — Telegram Mini App «До Нового года».
     python3 bot.py
 
 Как открыть сцену:
-  * в личке      — /start, плюс нативная кнопка меню «Открыть отсчёт» в поле ввода;
-  * в группе     — /menu (или бот сам предложит меню, когда его добавят в чат).
-    Сообщение с кнопкой можно закрепить — тогда «Открыть отсчёт» будет
-    всё время на виду у всех участников.
+  * в личке  — /start, плюс нативная кнопка меню «Открыть отсчёт» в поле ввода;
+  * в группе — /menu (или бот сам предложит меню, когда его добавят в чат).
+    Если бот админ группы, сообщение-«меню» закрепляется, и кнопка
+    «Открыть отсчёт» остаётся на виду у всех участников.
+
+Если домен приложения ещё не привязан к боту (BotFather → /setdomain),
+Telegram отклоняет web_app-кнопки (BUTTON_TYPE_INVALID) — тогда бот сам
+переключается на обычную URL-кнопку с тем же адресом, чтобы кнопка работала.
 
 Зависимостей нет — только стандартная библиотека (long polling).
 Для продакшена лучше webhook и systemd-юнит; ниже достаточно для запуска.
@@ -45,6 +49,11 @@ TOKEN = os.environ.get("BOT_TOKEN", "").strip()
 WEBAPP_URL = os.environ.get("WEBAPP_URL", "").strip()
 API = "https://api.telegram.org/bot%s/" % TOKEN
 BOT_ID = None  # заполняется в main() из getMe
+LAST_ERROR = ""  # текст последней ошибки Telegram API
+
+# Ошибки, означающие «кнопка web_app не разрешена» (обычно домен не привязан).
+BUTTON_ERRORS = ("BUTTON_TYPE_INVALID", "BUTTON_URL_INVALID",
+                 "BUTTON_USER_PRIVACY_RESTRICTED")
 
 TEXT = (
     "*До Нового года* ❄️\n\n"
@@ -58,12 +67,13 @@ MENU_TEXT = (
     "❄️ *Отсчёт до Нового года*\n\n"
     "Живая сцена: шкатулка с часами у камина и снег, "
     "который можно смахнуть рукой.\n\n"
-    "Чтобы кнопка была всегда на виду — закрепите это сообщение в чате."
+    "Нажмите кнопку — откроется приложение."
 )
 
 
 def call(method, **params):
-    """Вызов Telegram Bot API."""
+    """Вызов Telegram Bot API; текст ошибки запоминается в LAST_ERROR."""
+    global LAST_ERROR
     data = json.dumps(params, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(
         API + method,
@@ -74,15 +84,50 @@ def call(method, **params):
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:  # noqa: F821
-        print("[HTTPError]", method, e.read().decode("utf-8", "replace"), file=sys.stderr)
+        body = e.read().decode("utf-8", "replace")
+        LAST_ERROR = body
+        print("[HTTPError]", method, body, file=sys.stderr)
     except Exception as e:  # сеть, таймауты
         print("[error]", method, e, file=sys.stderr)
     return None
 
 
-def webapp_button(label):
-    """Inline-кнопка, открывающая Web App."""
-    return {"text": label, "web_app": {"url": WEBAPP_URL}}
+def _make_kb(label, webapp=True):
+    if webapp:
+        return {"inline_keyboard": [[
+            {"text": label, "web_app": {"url": WEBAPP_URL}},
+        ]]}
+    return {"inline_keyboard": [[
+        {"text": label, "url": WEBAPP_URL},
+    ]]}
+
+
+def _send_kb(chat_id, text, label, message_id=None, pin=False):
+    """Сообщение с кнопкой: сначала web_app, при отказе — URL-кнопка.
+
+    pin=True — попробовать сразу закрепить сообщение (нужны права админа
+    группы); если не вышло, бот просто оставляет сообщение в чате.
+    """
+    for webapp in (True, False):
+        kb = _make_kb(label, webapp=webapp)
+        kwargs = {"chat_id": chat_id, "text": text, "parse_mode": "Markdown",
+                  "reply_markup": json.dumps(kb)}
+        if message_id:
+            kwargs["message_id"] = message_id
+            res = call("editMessageText", **kwargs)
+        else:
+            res = call("sendMessage", **kwargs)
+        if res and res.get("ok"):
+            if pin and not message_id:
+                mid = res["result"]["message_id"]
+                call("pinChatMessage", chat_id=chat_id, message_id=mid,
+                     disable_notification=True)
+            return res
+        # Если ошибка не про кнопку (например, «чат не найден») —
+        # повторять через URL-кнопку не нужно.
+        if not any(e in LAST_ERROR.upper() for e in BUTTON_ERRORS):
+            break
+    return None
 
 
 def set_menu_button():
@@ -94,28 +139,11 @@ def set_menu_button():
 
 
 def send_greeting(chat_id, message_id=None):
-    kb = {"inline_keyboard": [[webapp_button("Открыть шкатулку ⌛️")]]}
-    kwargs = {"chat_id": chat_id, "text": TEXT, "parse_mode": "Markdown",
-              "reply_markup": json.dumps(kb)}
-    if message_id:
-        return call("editMessageText", message_id=message_id, **kwargs)
-    return call("sendMessage", **kwargs)
+    return _send_kb(chat_id, TEXT, "Открыть шкатулку ⌛️", message_id=message_id)
 
 
 def send_menu(chat_id, pin=False):
-    """Сообщение-«меню» с кнопкой «Открыть отсчёт» (для групп и лички).
-
-    pin=True — попробовать сразу закрепить сообщение (сработает, если бот
-    админ группы); если закрепить не вышло, бот просто оставляет сообщение.
-    """
-    kb = {"inline_keyboard": [[webapp_button("Открыть отсчёт ⌛️")]]}
-    res = call("sendMessage", chat_id=chat_id, text=MENU_TEXT,
-               parse_mode="Markdown", reply_markup=json.dumps(kb))
-    if pin and res and res.get("ok"):
-        mid = res["result"]["message_id"]
-        call("pinChatMessage", chat_id=chat_id, message_id=mid,
-             disable_notification=True)
-    return res
+    return _send_kb(chat_id, MENU_TEXT, "Открыть отсчёт ⌛️", pin=pin)
 
 
 def handle(update):
